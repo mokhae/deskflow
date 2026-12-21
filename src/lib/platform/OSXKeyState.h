@@ -75,9 +75,19 @@ public:
   bool
   mapDeskflowHotKeyToMac(KeyID key, KeyModifierMask mask, uint32_t &macVirtualKey, uint32_t &macModifierMask) const;
 
+  //! Undo the effect of caps lock on a key
+  /*!
+  Clears caps lock from \p mask and gives \p id the letter case it would
+  have had with caps lock off, so only shift decides the case.  Does
+  nothing if caps lock is not in \p mask.
+  */
+  static void removeCapsLock(KeyID &id, KeyModifierMask &mask);
+
   //@}
 
   // IKeyState overrides
+  void fakeKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const std::string &lang) override;
+  bool fakeKeyRepeat(KeyID id, KeyModifierMask mask, int32_t count, KeyButton button, const std::string &lang) override;
   bool fakeCtrlAltDel() override;
   bool fakeMediaKey(KeyID id) override;
   KeyModifierMask pollActiveModifiers() const override;

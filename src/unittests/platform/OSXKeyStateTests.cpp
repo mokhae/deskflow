@@ -55,6 +55,41 @@ void OSXKeyStateTests::mapModifiersFromOSX_OSXMask()
   QCOMPARE(outMask, KeyModifierNumLock);
 }
 
+void OSXKeyStateTests::removeCapsLock_data()
+{
+  QTest::addColumn<KeyID>("id");
+  QTest::addColumn<KeyModifierMask>("mask");
+  QTest::addColumn<KeyID>("expectedId");
+  QTest::addColumn<KeyModifierMask>("expectedMask");
+
+  const KeyModifierMask caps = KeyModifierCapsLock;
+  const KeyModifierMask shift = KeyModifierShift;
+
+  QTest::newRow("caps lock off, lower") << KeyID('q') << KeyModifierMask(0) << KeyID('q') << KeyModifierMask(0);
+  QTest::newRow("caps lock off, upper") << KeyID('Q') << shift << KeyID('Q') << shift;
+  QTest::newRow("caps lock") << KeyID('Q') << caps << KeyID('q') << KeyModifierMask(0);
+  // windows and x11 servers send the lower case letter for caps lock plus shift
+  QTest::newRow("caps lock and shift, lower") << KeyID('q') << KeyModifierMask(caps | shift) << KeyID('Q') << shift;
+  // mac servers send the upper case letter for caps lock plus shift
+  QTest::newRow("caps lock and shift, upper") << KeyID('Q') << KeyModifierMask(caps | shift) << KeyID('Q') << shift;
+  QTest::newRow("caps lock, not a letter") << KeyID('1') << caps << KeyID('1') << KeyModifierMask(0);
+  QTest::newRow("caps lock, other modifiers")
+      << KeyID('C') << KeyModifierMask(caps | KeyModifierSuper) << KeyID('c') << KeyModifierSuper;
+}
+
+void OSXKeyStateTests::removeCapsLock()
+{
+  QFETCH(KeyID, id);
+  QFETCH(KeyModifierMask, mask);
+  QFETCH(KeyID, expectedId);
+  QFETCH(KeyModifierMask, expectedMask);
+
+  OSXKeyState::removeCapsLock(id, mask);
+
+  QCOMPARE(id, expectedId);
+  QCOMPARE(mask, expectedMask);
+}
+
 void OSXKeyStateTests::fakePollShift()
 {
   deskflow::KeyMap keyMap;

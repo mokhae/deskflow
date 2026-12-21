@@ -209,6 +209,36 @@ AutoTISInputSourceRef copyKeyboardLayoutForKeyTranslation()
   return keyboardLayout;
 }
 
+// True if the current input source composes Hangul.  Hangul has no letter
+// case, so caps lock must not change what is typed with it.
+bool isHangulInputSourceActive()
+{
+  std::lock_guard<std::mutex> lock(g_tisMutex);
+
+  AutoTISInputSourceRef inputSource(TISCopyCurrentKeyboardInputSource(), CFRelease);
+  if (!inputSource) {
+    return false;
+  }
+
+  // the roman modes of a korean input method type latin letters, which
+  // caps lock applies to as usual.
+  auto isAsciiCapable =
+      (CFBooleanRef)TISGetInputSourceProperty(inputSource.get(), kTISPropertyInputSourceIsASCIICapable);
+  if (isAsciiCapable && CFBooleanGetValue(isAsciiCapable)) {
+    return false;
+  }
+
+  auto languages = (CFArrayRef)TISGetInputSourceProperty(inputSource.get(), kTISPropertyInputSourceLanguages);
+  if (!languages || CFArrayGetCount(languages) == 0) {
+    return false;
+  }
+
+  // the first language is the one the input source is intended for
+  auto language = (CFStringRef)CFArrayGetValueAtIndex(languages, 0);
+  return language &&
+         (CFStringCompare(language, CFSTR("ko"), 0) == kCFCompareEqualTo || CFStringHasPrefix(language, CFSTR("ko-")));
+}
+
 } // namespace
 
 //
@@ -399,6 +429,44 @@ KeyButton OSXKeyState::mapKeyFromEvent(KeyIDs &ids, KeyModifierMask *maskOut, CG
   }
 
   return 0;
+}
+
+void OSXKeyState::removeCapsLock(KeyID &id, KeyModifierMask &mask)
+{
+  if ((mask & KeyModifierCapsLock) == 0) {
+    return;
+  }
+  mask &= ~KeyModifierCapsLock;
+
+  // servers disagree on what caps lock plus shift types, so take the case
+  // from shift alone rather than inverting what we were sent.
+  const bool shift = ((mask & KeyModifierShift) != 0);
+  if (!shift && id >= 'A' && id <= 'Z') {
+    id += 'a' - 'A';
+  } else if (shift && id >= 'a' && id <= 'z') {
+    id -= 'a' - 'A';
+  }
+}
+
+void OSXKeyState::fakeKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const std::string &lang)
+{
+  // the server sends the capital letter while caps lock is on and we would
+  // press shift to type it, which a Hangul input method turns into the
+  // shifted jamo.
+  if ((mask & KeyModifierCapsLock) != 0 && isHangulInputSourceActive()) {
+    removeCapsLock(id, mask);
+  }
+  KeyState::fakeKeyDown(id, mask, button, lang);
+}
+
+bool OSXKeyState::fakeKeyRepeat(
+    KeyID id, KeyModifierMask mask, int32_t count, KeyButton button, const std::string &lang
+)
+{
+  if ((mask & KeyModifierCapsLock) != 0 && isHangulInputSourceActive()) {
+    removeCapsLock(id, mask);
+  }
+  return KeyState::fakeKeyRepeat(id, mask, count, button, lang);
 }
 
 bool OSXKeyState::fakeCtrlAltDel()
