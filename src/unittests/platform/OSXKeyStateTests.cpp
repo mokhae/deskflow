@@ -90,6 +90,67 @@ void OSXKeyStateTests::removeCapsLock()
   QCOMPARE(mask, expectedMask);
 }
 
+void OSXKeyStateTests::parseSymbolicHotKey_data()
+{
+  // entries as stored in the AppleSymbolicHotKeys dictionary of com.apple.symbolichotkeys
+  QTest::addColumn<QString>("entries");
+  QTest::addColumn<bool>("expectedFound");
+  QTest::addColumn<int>("expectedKey");
+  QTest::addColumn<qulonglong>("expectedModifiers");
+
+  const auto entry = [](const char *id, const char *enabled, int key, qulonglong modifiers) {
+    return QStringLiteral("<key>%1</key><dict><key>enabled</key>%2<key>value</key><dict>"
+                          "<key>parameters</key><array><integer>32</integer><integer>%3</integer>"
+                          "<integer>%4</integer></array><key>type</key><string>standard</string></dict></dict>")
+        .arg(QLatin1String(id), QLatin1String(enabled))
+        .arg(key)
+        .arg(modifiers);
+  };
+
+  const qulonglong control = kCGEventFlagMaskControl;
+  const qulonglong option = kCGEventFlagMaskAlternate;
+
+  QTest::newRow("control space") << entry("60", "<integer>1</integer>", kVK_Space, control) << true << int(kVK_Space)
+                                 << control;
+  QTest::newRow("enabled as boolean") << entry("60", "<true/>", kVK_Space, control) << true << int(kVK_Space)
+                                      << control;
+  QTest::newRow("two modifiers") << entry("60", "<integer>1</integer>", kVK_Space, control | option) << true
+                                 << int(kVK_Space) << (control | option);
+  QTest::newRow("disabled") << entry("60", "<integer>0</integer>", kVK_Space, control) << false << 0 << 0ULL;
+  QTest::newRow("missing") << entry("61", "<integer>1</integer>", kVK_Space, control) << false << 0 << 0ULL;
+  QTest::newRow("no key") << entry("60", "<integer>1</integer>", 65535, control) << false << 0 << 0ULL;
+  QTest::newRow("fn modifier") << entry("60", "<integer>1</integer>", kVK_Space, control | kCGEventFlagMaskSecondaryFn)
+                               << false << 0 << 0ULL;
+}
+
+void OSXKeyStateTests::parseSymbolicHotKey()
+{
+  QFETCH(QString, entries);
+  QFETCH(bool, expectedFound);
+  QFETCH(int, expectedKey);
+  QFETCH(qulonglong, expectedModifiers);
+
+  const QByteArray xml = QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>%1"
+                                        "</dict></plist>")
+                             .arg(entries)
+                             .toUtf8();
+  CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(xml.constData()), xml.size());
+  auto hotKeys =
+      (CFDictionaryRef)CFPropertyListCreateWithData(nullptr, data, kCFPropertyListImmutable, nullptr, nullptr);
+  CFRelease(data);
+  QVERIFY(hotKeys != nullptr);
+
+  OSXKeyState::SymbolicHotKey hotKey;
+  const bool found = OSXKeyState::parseSymbolicHotKey(hotKeys, 60, hotKey);
+  CFRelease(hotKeys);
+
+  QCOMPARE(found, expectedFound);
+  if (expectedFound) {
+    QCOMPARE(int(hotKey.virtualKey), expectedKey);
+    QCOMPARE(qulonglong(hotKey.modifiers), expectedModifiers);
+  }
+}
+
 void OSXKeyStateTests::fakePollShift()
 {
   deskflow::KeyMap keyMap;

@@ -19,6 +19,8 @@ private Q_SLOTS:
   void mapModifiersFromOSX_OSXMask();
   void removeCapsLock_data();
   void removeCapsLock();
+  void parseSymbolicHotKey_data();
+  void parseSymbolicHotKey();
   void fakePollShift();
   void fakePollChar();
   void fakePollCharWithModifier();

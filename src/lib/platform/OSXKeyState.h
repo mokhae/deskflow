@@ -83,6 +83,22 @@ public:
   */
   static void removeCapsLock(KeyID &id, KeyModifierMask &mask);
 
+  //! Keyboard shortcut of a macOS symbolic hot key
+  struct SymbolicHotKey
+  {
+    CGKeyCode virtualKey = 0;
+    CGEventFlags modifiers = 0;
+  };
+
+  //! Read a shortcut from the macOS symbolic hot keys
+  /*!
+  Looks up \p hotKeyID in \p hotKeys (the AppleSymbolicHotKeys dictionary
+  of com.apple.symbolichotkeys) and stores its shortcut in \p hotKey.
+  Returns \c false if the hot key is missing, disabled, has no key or
+  needs a modifier other than shift, control, option and command.
+  */
+  static bool parseSymbolicHotKey(CFDictionaryRef hotKeys, int hotKeyID, SymbolicHotKey &hotKey);
+
   //@}
 
   // IKeyState overrides
@@ -149,6 +165,13 @@ private:
   void setKeyboardModifiers(CGKeyCode virtualKey, bool keyDown);
 
   void postKeyboardKey(CGKeyCode virtualKey, bool keyDown);
+
+  // Post a key press or release the way keys from another computer are posted.
+  void postVirtualKey(CGKeyCode virtualKey, bool keyDown);
+
+  // Press the user's "Select the previous input source" shortcut.  Returns
+  // false, without posting anything, if that shortcut is not available.
+  bool postPreviousInputSourceHotKey();
 
   // Toggle between a Korean and a non-Korean (e.g. ABC) input source.
   // Used when a Hangul key is received from another computer.

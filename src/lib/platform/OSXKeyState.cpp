@@ -758,6 +758,15 @@ void OSXKeyState::postKeyboardKey(CGKeyCode virtualKey, bool keyDown)
   }
 }
 
+void OSXKeyState::postVirtualKey(CGKeyCode virtualKey, bool keyDown)
+{
+  setKeyboardModifiers(virtualKey, keyDown);
+  if (postHIDVirtualKey(virtualKey, keyDown) != KERN_SUCCESS) {
+    LOG_WARN("fail to post hid event");
+    postKeyboardKey(virtualKey, keyDown);
+  }
+}
+
 void OSXKeyState::fakeKey(const Keystroke &keystroke)
 {
   switch (keystroke.m_type) {
@@ -779,12 +788,7 @@ void OSXKeyState::fakeKey(const Keystroke &keystroke)
       break;
     }
 
-    setKeyboardModifiers(virtualKey, keyDown);
-    if (postHIDVirtualKey(virtualKey, keyDown) != KERN_SUCCESS) {
-      LOG_WARN("fail to post hid event");
-      postKeyboardKey(virtualKey, keyDown);
-    }
-
+    postVirtualKey(virtualKey, keyDown);
     break;
   }
 
@@ -1161,10 +1165,136 @@ TISInputSourceRef copyInputSource(bool wantKorean, CFStringRef preferredID)
   return found;
 }
 
+bool readInteger(CFTypeRef value, int64_t &result)
+{
+  if (!value || CFGetTypeID(value) != CFNumberGetTypeID()) {
+    return false;
+  }
+  return CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &result);
+}
+
 } // namespace
+
+bool OSXKeyState::parseSymbolicHotKey(CFDictionaryRef hotKeys, int hotKeyID, SymbolicHotKey &hotKey)
+{
+  if (!hotKeys) {
+    return false;
+  }
+
+  CFStringRef key = CFStringCreateWithFormat(nullptr, nullptr, CFSTR("%d"), hotKeyID);
+  auto entry = (CFDictionaryRef)CFDictionaryGetValue(hotKeys, key);
+  CFRelease(key);
+  if (!entry || CFGetTypeID(entry) != CFDictionaryGetTypeID()) {
+    return false;
+  }
+
+  auto enabled = (CFTypeRef)CFDictionaryGetValue(entry, CFSTR("enabled"));
+  int64_t enabledValue = 0;
+  if (enabled && CFGetTypeID(enabled) == CFBooleanGetTypeID()) {
+    enabledValue = CFBooleanGetValue((CFBooleanRef)enabled) ? 1 : 0;
+  } else if (!readInteger(enabled, enabledValue)) {
+    return false;
+  }
+  if (enabledValue == 0) {
+    return false;
+  }
+
+  // value.parameters is (character, virtual key, modifier flags)
+  auto value = (CFDictionaryRef)CFDictionaryGetValue(entry, CFSTR("value"));
+  if (!value || CFGetTypeID(value) != CFDictionaryGetTypeID()) {
+    return false;
+  }
+  auto parameters = (CFArrayRef)CFDictionaryGetValue(value, CFSTR("parameters"));
+  if (!parameters || CFGetTypeID(parameters) != CFArrayGetTypeID() || CFArrayGetCount(parameters) < 3) {
+    return false;
+  }
+
+  int64_t virtualKey = 0;
+  int64_t modifiers = 0;
+  if (!readInteger(CFArrayGetValueAtIndex(parameters, 1), virtualKey) ||
+      !readInteger(CFArrayGetValueAtIndex(parameters, 2), modifiers)) {
+    return false;
+  }
+
+  // 0xffff means the shortcut has no key
+  if (virtualKey < 0 || virtualKey >= 0xffff) {
+    return false;
+  }
+
+  // the modifier flags use the same bits as CGEventFlags
+  const int64_t supported =
+      kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+  if ((modifiers & ~supported) != 0) {
+    return false;
+  }
+
+  hotKey.virtualKey = static_cast<CGKeyCode>(virtualKey);
+  hotKey.modifiers = static_cast<CGEventFlags>(modifiers);
+  return true;
+}
+
+bool OSXKeyState::postPreviousInputSourceHotKey()
+{
+  // "Select the previous input source" in Keyboard Shortcuts > Input Sources
+  static const int s_selectPreviousInputSource = 60;
+  static const CFStringRef s_symbolicHotKeysDomain = CFSTR("com.apple.symbolichotkeys");
+
+  CFPreferencesAppSynchronize(s_symbolicHotKeysDomain);
+  CFPropertyListRef hotKeys = CFPreferencesCopyAppValue(CFSTR("AppleSymbolicHotKeys"), s_symbolicHotKeysDomain);
+  if (!hotKeys) {
+    return false;
+  }
+
+  SymbolicHotKey hotKey;
+  const bool found = CFGetTypeID(hotKeys) == CFDictionaryGetTypeID() &&
+                     parseSymbolicHotKey((CFDictionaryRef)hotKeys, s_selectPreviousInputSource, hotKey);
+  CFRelease(hotKeys);
+  if (!found) {
+    return false;
+  }
+
+  struct ModifierKey
+  {
+    CGEventFlags flag;
+    CGKeyCode virtualKey;
+  };
+  static const ModifierKey s_modifierKeys[] = {
+      {kCGEventFlagMaskControl, s_controlVK},
+      {kCGEventFlagMaskAlternate, s_altVK},
+      {kCGEventFlagMaskShift, s_shiftVK},
+      {kCGEventFlagMaskCommand, s_superVK},
+  };
+
+  // press the shortcut's modifiers that are not already down, then its key
+  const CGEventFlags held = getModifierStateAsOSXFlags();
+  std::vector<CGKeyCode> pressed;
+  for (const auto &modifier : s_modifierKeys) {
+    if ((hotKey.modifiers & modifier.flag) && !(held & modifier.flag)) {
+      postVirtualKey(modifier.virtualKey, true);
+      pressed.push_back(modifier.virtualKey);
+    }
+  }
+
+  postVirtualKey(hotKey.virtualKey, true);
+  postVirtualKey(hotKey.virtualKey, false);
+
+  for (auto it = pressed.rbegin(); it != pressed.rend(); ++it) {
+    postVirtualKey(*it, false);
+  }
+  return true;
+}
 
 void OSXKeyState::toggleKoreanInputSource()
 {
+  // Prefer the user's own input source shortcut (^Space by default): macOS
+  // then handles the switch in the focused app, which commits Hangul still
+  // being composed.  TISSelectInputSource() from this background process
+  // drops that text and may not take effect until the app's next event.
+  if (postPreviousInputSourceHotKey()) {
+    LOG_DEBUG("hangul toggle: pressed the select previous input source shortcut");
+    return;
+  }
+
   std::lock_guard<std::mutex> lock(g_tisMutex);
 
   AutoTISInputSourceRef current(TISCopyCurrentKeyboardInputSource(), CFRelease);
