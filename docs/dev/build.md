@@ -98,6 +98,21 @@ After configuring you should be able to run make to build all targets.
  Deskflow can generate several package types depending on the system. 
  
  Archive-based packages should work on all platforms. On Linux deb and rpm info is set up, Flatpaks can be generated from the included file in deploy/linux and a `PKGBUILD` for Arch linux is generated in the build folder. On macos a dmg file will be created and signed. For windows WiX can be used to create an installer.
+
+### macOS DMG with Homebrew Qt
+
+ `deploy/mac/build-dmg.sh` builds, tests, packages, signs (Developer ID), notarizes and staples a DMG using Homebrew's Qt.
+
+ One-time setup:
+
+ ```
+ brew install cmake ninja openssl@3 qtbase qttools qtsvg qttranslations
+ xcrun notarytool store-credentials deskflow-notary --apple-id <Apple ID> --team-id <Team ID>
+ ```
+
+ Then run `deploy/mac/build-dmg.sh` (see `--help` for `--no-notarize`, `--no-sign`, `--skip-tests` and `--build-dir`). The signing identity is the keychain's `Developer ID Application` certificate unless `DESKFLOW_CODESIGN_IDENTITY` is set.
+
+ Homebrew Qt needs `deploy/mac/macdeployqt-homebrew.sh` (used as `DEPLOYQT`) so that `QtSvg` and `deskflow-core` are deployed correctly, and the bundle is signed for distribution without the development entitlements that `APPLE_CODESIGN_DEV` adds. The DMG bundles Homebrew libraries, so it only runs on macOS versions at least as new as the ones those bottles target.
  
 [Qt]:https://www.qt.io
 [doxygen]:http://www.stack.nl/~dimitri/doxygen/
